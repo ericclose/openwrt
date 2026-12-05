@@ -1,0 +1,28 @@
+#!/bin/sh
+
+. /lib/functions.sh
+
+board=$(board_name)
+
+case "$board" in
+nokia,xg-040g-md|nokia,xg-040g-md-ubi)
+	# Default LuCI theme to luci-theme-material when installed
+	if [ -d /www/luci-static/material ] && uci -q get luci.main >/dev/null; then
+		uci set luci.main.mediaurlbase='/luci-static/material'
+		uci commit luci
+	fi
+
+	# Populate stock-compatible Nokia XG-040G-MD PON defaults if unset
+	if uci -q get pon.line0 >/dev/null; then
+		[ -z "$(uci -q get pon.line0.mode)" ] && uci set pon.line0.mode='xgpon'
+	fi
+	if uci -q get pon.line0_omci >/dev/null; then
+		[ -z "$(uci -q get pon.line0_omci.vendor_id)" ] && uci set pon.line0_omci.vendor_id='NBEL'
+		[ -z "$(uci -q get pon.line0_omci.equipment_id)" ] && uci set pon.line0_omci.equipment_id='XG-040G-MD'
+		[ -z "$(uci -q get pon.line0_omci.software_version)" ] && uci set pon.line0_omci.software_version='3TN00547HJLI82'
+	fi
+	uci commit pon 2>/dev/null || true
+	;;
+esac
+
+exit 0

@@ -160,7 +160,8 @@ define Device/nokia_xg-040g-md-common
   DEVICE_PACKAGES := kmod-gpio-button-hotplug kmod-leds-gpio \
 	kmod-phy-airoha-en8811h kmod-regulator-userspace-consumer \
 	kmod-usb-ledtrig-usbport kmod-usb3 kmod-airoha-en7572 \
-	kmod-airoha-xpon airoha-ponctl airoha-pond
+	kmod-airoha-xpon airoha-ponctl airoha-pond airoha-pon-debug \
+	luci luci-theme-material luci-app-pon luci-app-iptv
 endef
 
 define Device/nokia_xg-040g-md
