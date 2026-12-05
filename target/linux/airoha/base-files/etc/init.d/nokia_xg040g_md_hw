@@ -17,6 +17,7 @@ start() {
 				ethtool --set-eee "$iface" eee off >/dev/null 2>&1 || true
 			done
 		fi
+		[ -x /usr/sbin/nokia-wan-led-sync ] && /usr/sbin/nokia-wan-led-sync
 		;;
 	esac
 }

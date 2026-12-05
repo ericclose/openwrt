@@ -99,4 +99,46 @@ THERMAL_ZONE="$MOCK_TEMP" STATE_FILE="$MOCK_STATE" ETHTOOL_CMD="$MOCK_ETHTOOL" \
 	"$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard" --once
 grep -q -- "-s lan1 advertise 0x80000000002c" "$MOCK_LOG" || { echo "FAIL: did not restore 2.5G at 78C" >&2; exit 1; }
 
+# 6. Dual-mode WAN LED auto-switcher checks & functional tests
+assert_file "$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+sh -n "$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+assert_file "$AIROHA_DIR/base-files/etc/hotplug.d/iface/95-nokia-wan-led"
+sh -n "$AIROHA_DIR/base-files/etc/hotplug.d/iface/95-nokia-wan-led"
+
+MOCK_LED="$TMP_TEST_DIR/led"
+mkdir -p "$MOCK_LED"
+MOCK_UCI="$TMP_TEST_DIR/mock-uci"
+cat > "$MOCK_UCI" <<'EOF'
+#!/bin/sh
+case "$*" in
+*"show system"*) echo "${MOCK_SYSTEM_UCI:-}" ;;
+*"get network.wan.proto"*) echo "${MOCK_WAN_PROTO:-}" ;;
+*"get network.wan.disabled"*) echo "${MOCK_WAN_DISABLED:-0}" ;;
+esac
+EOF
+chmod +x "$MOCK_UCI"
+
+# Case A: Bridge mode (proto=none) -> pon0-online
+BOARD_NAME="nokia,xg-040g-md-ubi" LED_PATH="$MOCK_LED" UCI_CMD="$MOCK_UCI" \
+	MOCK_WAN_PROTO="none" "$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+[ "$(cat "$MOCK_LED/trigger")" = "pon0-online" ] || { echo "FAIL: bridge mode should set pon0-online" >&2; exit 1; }
+
+# Case B: Router mode (pppoe) DOWN -> none + brightness 0
+BOARD_NAME="nokia,xg-040g-md-ubi" LED_PATH="$MOCK_LED" UCI_CMD="$MOCK_UCI" \
+	MOCK_WAN_PROTO="pppoe" WAN_UP="0" "$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+[ "$(cat "$MOCK_LED/trigger")" = "none" ] && [ "$(cat "$MOCK_LED/brightness")" = "0" ] || { echo "FAIL: router mode DOWN should turn LED off" >&2; exit 1; }
+
+# Case C: Router mode (pppoe) UP -> netdev pppoe-wan link=1 tx=1 rx=1
+BOARD_NAME="nokia,xg-040g-md-ubi" LED_PATH="$MOCK_LED" UCI_CMD="$MOCK_UCI" \
+	MOCK_WAN_PROTO="pppoe" WAN_UP="1" WAN_L3_DEVICE="pppoe-wan" "$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+[ "$(cat "$MOCK_LED/trigger")" = "netdev" ] && [ "$(cat "$MOCK_LED/device_name")" = "pppoe-wan" ] && \
+	[ "$(cat "$MOCK_LED/link")" = "1" ] && [ "$(cat "$MOCK_LED/tx")" = "1" ] && [ "$(cat "$MOCK_LED/rx")" = "1" ] || { echo "FAIL: router mode UP should set netdev link+tx+rx" >&2; exit 1; }
+
+# Case D: User explicit override in /etc/config/system -> leave untouched
+echo "heartbeat" > "$MOCK_LED/trigger"
+BOARD_NAME="nokia,xg-040g-md-ubi" LED_PATH="$MOCK_LED" UCI_CMD="$MOCK_UCI" \
+	MOCK_SYSTEM_UCI="system.cfg01.sysfs='green:wan-online'" MOCK_WAN_PROTO="none" \
+	"$AIROHA_DIR/base-files/usr/sbin/nokia-wan-led-sync"
+[ "$(cat "$MOCK_LED/trigger")" = "heartbeat" ] || { echo "FAIL: should respect user override in /etc/config/system" >&2; exit 1; }
+
 echo "PASS: nokia_xg-040g-md-ubi PON full checks passed"

@@ -1,0 +1,85 @@
+#!/bin/sh
+# Dual-mode WAN Online LED (green:wan-online / GPIO 20) auto-switcher for Nokia XG-040G-MD:
+#   - Router mode (wan enabled with L3 proto): UP -> netdev (link+tx+rx), DOWN -> off
+#   - Bridge mode (wan absent/disabled/proto=none): pon0-online
+#   - Respects explicit user configuration in /etc/config/system
+set -u
+
+LED_NAME="${LED_NAME:-green:wan-online}"
+LED_PATH="${LED_PATH:-/sys/class/leds/$LED_NAME}"
+UCI_CMD="${UCI_CMD:-uci}"
+UBUS_CMD="${UBUS_CMD:-ubus}"
+
+get_board_name() {
+	if [ -n "${BOARD_NAME:-}" ]; then
+		echo "$BOARD_NAME"
+		return
+	fi
+	if [ -r /tmp/sysinfo/board_name ]; then
+		cat /tmp/sysinfo/board_name
+	fi
+}
+
+case "$(get_board_name)" in
+nokia,xg-040g-md|nokia,xg-040g-md-ubi) ;;
+*) exit 0 ;;
+esac
+
+[ -d "$LED_PATH" ] || exit 0
+
+# Do not override if the user explicitly configured this LED in /etc/config/system.
+if "$UCI_CMD" -q show system 2>/dev/null | grep -q "sysfs='${LED_NAME}'"; then
+	exit 0
+fi
+
+wan_proto="$("$UCI_CMD" -q get network.wan.proto 2>/dev/null || true)"
+wan_disabled="$("$UCI_CMD" -q get network.wan.disabled 2>/dev/null || echo 0)"
+
+set_bridge_led() {
+	echo "pon0-online" > "$LED_PATH/trigger" 2>/dev/null || true
+}
+
+set_router_down_led() {
+	echo "none" > "$LED_PATH/trigger" 2>/dev/null || true
+	echo "0" > "$LED_PATH/brightness" 2>/dev/null || true
+}
+
+set_router_up_led() {
+	dev="$1"
+	echo "netdev" > "$LED_PATH/trigger" 2>/dev/null || true
+	echo "$dev" > "$LED_PATH/device_name" 2>/dev/null || true
+	echo "1" > "$LED_PATH/link" 2>/dev/null || true
+	echo "1" > "$LED_PATH/tx" 2>/dev/null || true
+	echo "1" > "$LED_PATH/rx" 2>/dev/null || true
+}
+
+# Bridge mode: no active routed WAN interface
+if [ -z "$wan_proto" ] || [ "$wan_proto" = "none" ] || [ "$wan_disabled" = "1" ]; then
+	set_bridge_led
+	exit 0
+fi
+
+# Router mode: query live WAN status (allow env override for hotplug/testing)
+wan_up="${WAN_UP:-}"
+wan_dev="${WAN_L3_DEVICE:-}"
+
+if [ -z "$wan_up" ] && command -v "$UBUS_CMD" >/dev/null 2>&1; then
+	status_json="$("$UBUS_CMD" call network.interface.wan status 2>/dev/null || true)"
+	if echo "$status_json" | grep -q '"up": true'; then
+		wan_up="1"
+		if [ -z "$wan_dev" ]; then
+			wan_dev="$(echo "$status_json" | sed -n 's/.*"l3_device": *"\([^"]*\)".*/\1/p' | head -n 1)"
+		fi
+		if [ -z "$wan_dev" ]; then
+			wan_dev="$(echo "$status_json" | sed -n 's/.*"device": *"\([^"]*\)".*/\1/p' | head -n 1)"
+		fi
+	else
+		wan_up="0"
+	fi
+fi
+
+if [ "$wan_up" = "1" ] && [ -n "$wan_dev" ]; then
+	set_router_up_led "$wan_dev"
+else
+	set_router_down_led
+fi
