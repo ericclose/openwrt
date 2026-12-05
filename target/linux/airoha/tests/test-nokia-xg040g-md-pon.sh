@@ -55,5 +55,48 @@ assert_grep 'airoha-pon-debug' "$AIROHA_DIR/image/an7581.mk"
 assert_grep 'luci-theme-material' "$AIROHA_DIR/image/an7581.mk"
 assert_grep 'luci-app-pon' "$AIROHA_DIR/image/an7581.mk"
 assert_grep 'luci-app-iptv' "$AIROHA_DIR/image/an7581.mk"
+assert_grep 'ethtool' "$AIROHA_DIR/image/an7581.mk"
+
+# 5. Hardware alignment scripts (GPHY EEE off & 2.5G thermal guard)
+assert_file "$AIROHA_DIR/base-files/etc/init.d/nokia_xg040g_md_hw"
+sh -n "$AIROHA_DIR/base-files/etc/init.d/nokia_xg040g_md_hw"
+assert_file "$AIROHA_DIR/base-files/etc/init.d/nokia_thermal_guard"
+sh -n "$AIROHA_DIR/base-files/etc/init.d/nokia_thermal_guard"
+assert_file "$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard"
+sh -n "$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard"
+
+# Functional hysteresis unit test for nokia-thermal-guard (83C downgrade / 78C restore)
+TMP_TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_TEST_DIR"' EXIT
+MOCK_TEMP="$TMP_TEST_DIR/temp"
+MOCK_STATE="$TMP_TEST_DIR/state"
+MOCK_LOG="$TMP_TEST_DIR/ethtool.log"
+MOCK_ETHTOOL="$TMP_TEST_DIR/mock-ethtool"
+cat > "$MOCK_ETHTOOL" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$MOCK_LOG"
+EOF
+chmod +x "$MOCK_ETHTOOL"
+export MOCK_LOG
+
+echo 70000 > "$MOCK_TEMP"
+THERMAL_ZONE="$MOCK_TEMP" STATE_FILE="$MOCK_STATE" ETHTOOL_CMD="$MOCK_ETHTOOL" \
+	"$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard" --once
+[ ! -f "$MOCK_LOG" ] || { echo "FAIL: should not throttle at 70C" >&2; exit 1; }
+
+echo 83000 > "$MOCK_TEMP"
+THERMAL_ZONE="$MOCK_TEMP" STATE_FILE="$MOCK_STATE" ETHTOOL_CMD="$MOCK_ETHTOOL" \
+	"$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard" --once
+grep -q -- "-s lan1 advertise 0x02c" "$MOCK_LOG" || { echo "FAIL: did not downgrade to 1G at 83C" >&2; exit 1; }
+
+echo 80000 > "$MOCK_TEMP"
+THERMAL_ZONE="$MOCK_TEMP" STATE_FILE="$MOCK_STATE" ETHTOOL_CMD="$MOCK_ETHTOOL" \
+	"$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard" --once
+[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "1" ] || { echo "FAIL: hysteresis violated at 80C" >&2; exit 1; }
+
+echo 78000 > "$MOCK_TEMP"
+THERMAL_ZONE="$MOCK_TEMP" STATE_FILE="$MOCK_STATE" ETHTOOL_CMD="$MOCK_ETHTOOL" \
+	"$AIROHA_DIR/base-files/usr/sbin/nokia-thermal-guard" --once
+grep -q -- "-s lan1 advertise 0x80000000002c" "$MOCK_LOG" || { echo "FAIL: did not restore 2.5G at 78C" >&2; exit 1; }
 
 echo "PASS: nokia_xg-040g-md-ubi PON full checks passed"

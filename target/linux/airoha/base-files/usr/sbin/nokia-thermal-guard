@@ -1,0 +1,62 @@
+#!/bin/sh
+# Thermal guard aligned with stock XG040GMC2P5G/ther_plus.conf:
+#   hi=83C -> downgrade 2.5G LAN1 to 1G; low=78C -> restore 2.5G.
+set -u
+
+THERMAL_ZONE="${THERMAL_ZONE:-/sys/class/thermal/thermal_zone0/temp}"
+IFACE="${IFACE:-lan1}"
+HI_TEMP="${HI_TEMP:-83000}"
+LOW_TEMP="${LOW_TEMP:-78000}"
+POLL_INTERVAL="${POLL_INTERVAL:-10}"
+STATE_FILE="${STATE_FILE:-/tmp/nokia-thermal-guard.state}"
+ETHTOOL_CMD="${ETHTOOL_CMD:-ethtool}"
+
+ADV_1G="0x02c"
+ADV_2P5G="0x80000000002c"
+
+log_msg() {
+	if command -v logger >/dev/null 2>&1; then
+		logger -t nokia-thermal-guard "$1"
+	else
+		echo "nokia-thermal-guard: $1"
+	fi
+}
+
+read_state() {
+	if [ -f "$STATE_FILE" ]; then
+		cat "$STATE_FILE"
+	else
+		echo "normal"
+	fi
+}
+
+step_once() {
+	[ -r "$THERMAL_ZONE" ] || return 0
+	temp="$(cat "$THERMAL_ZONE" 2>/dev/null || echo 0)"
+	case "$temp" in
+	''|*[!0-9-]*) return 0 ;;
+	esac
+
+	state="$(read_state)"
+	if [ "$state" != "throttled" ] && [ "$temp" -ge "$HI_TEMP" ]; then
+		if "$ETHTOOL_CMD" -s "$IFACE" advertise "$ADV_1G" >/dev/null 2>&1; then
+			echo "throttled" > "$STATE_FILE"
+			log_msg "temp=${temp}mC >= ${HI_TEMP}mC: downgraded ${IFACE} to 1G"
+		fi
+	elif [ "$state" = "throttled" ] && [ "$temp" -le "$LOW_TEMP" ]; then
+		if "$ETHTOOL_CMD" -s "$IFACE" advertise "$ADV_2P5G" >/dev/null 2>&1; then
+			echo "normal" > "$STATE_FILE"
+			log_msg "temp=${temp}mC <= ${LOW_TEMP}mC: restored ${IFACE} to 2.5G"
+		fi
+	fi
+}
+
+if [ "${1:-}" = "--once" ]; then
+	step_once
+	exit 0
+fi
+
+while true; do
+	step_once
+	sleep "$POLL_INTERVAL"
+done

@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+
+boot() {
+	start
+}
+
+start() {
+	. /lib/functions.sh
+	case "$(board_name)" in
+	nokia,xg-040g-md|nokia,xg-040g-md-ubi)
+		# Align with stock rcS: disable GPHY EEE on switch/LAN ports to avoid link drops.
+		if command -v ethtool >/dev/null 2>&1; then
+			for iface in lan1 lan2 lan3 lan4; do
+				[ -d "/sys/class/net/$iface" ] || continue
+				ethtool --set-eee "$iface" eee off >/dev/null 2>&1 || true
+			done
+		fi
+		;;
+	esac
+}
